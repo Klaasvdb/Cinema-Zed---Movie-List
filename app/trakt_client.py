@@ -187,24 +187,44 @@ class TraktClient:
                 ids.add(trakt_id)
         return ids
 
-    def search_movie(self, title, year=None):
+    def search_movies(self, query, limit=10):
+        """Candidate movies whose title, alias or translation matches `query`."""
         response = self._request(
             "GET",
             "/search/movie",
-            params={"query": title, "fields": "title", "limit": 5},
+            params={
+                "query": query,
+                "fields": "title,aliases,translations",
+                "limit": limit,
+            },
+            auth=False,
         )
         response.raise_for_status()
-        results = [r.get("movie") for r in response.json() if r.get("movie")]
-        if not results:
-            return None
-        if year:
-            for movie in results:
-                if movie.get("year") == year:
-                    return movie
-        for movie in results:
-            if movie.get("title", "").lower() == title.lower():
-                return movie
-        return results[0]
+        return [r["movie"] for r in response.json() if r.get("movie")]
+
+    def movie_titles(self, trakt_id, language="nl"):
+        """All known titles of a movie: aliases plus the given translation."""
+        titles = []
+        response = self._request("GET", f"/movies/{trakt_id}/aliases", auth=False)
+        if response.ok:
+            titles += [a.get("title") for a in response.json()]
+        response = self._request(
+            "GET", f"/movies/{trakt_id}/translations/{language}", auth=False
+        )
+        if response.ok:
+            titles += [t.get("title") for t in response.json()]
+        return [t for t in titles if t]
+
+    def movie_directors(self, trakt_id):
+        response = self._request("GET", f"/movies/{trakt_id}/people", auth=False)
+        if not response.ok:
+            return []
+        names = []
+        for member in (response.json().get("crew") or {}).get("directing", []):
+            jobs = member.get("jobs") or [member.get("job")]
+            if "Director" in jobs:
+                names.append((member.get("person") or {}).get("name", ""))
+        return [n for n in names if n]
 
     def add_movies_to_list(self, slug, list_id, trakt_ids):
         payload = {"movies": [{"ids": {"trakt": tid}} for tid in trakt_ids]}

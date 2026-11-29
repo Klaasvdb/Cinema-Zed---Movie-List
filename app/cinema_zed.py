@@ -4,8 +4,8 @@ import json
 import logging
 import re
 import time
-from dataclasses import dataclass
-from typing import Optional
+from dataclasses import dataclass, replace
+from typing import Optional, Tuple
 
 import requests
 from bs4 import BeautifulSoup
@@ -21,6 +21,7 @@ class Film:
     title: str
     year: Optional[int] = None
     url: Optional[str] = None
+    directors: Tuple[str, ...] = ()
 
 
 def _session(user_agent):
@@ -111,20 +112,61 @@ def _films_from_links(soup, base_url):
     return list(films.values())
 
 
-def _enrich_year(session, film):
-    """Best-effort: fetch a film's detail page to discover its release year."""
-    if film.year or not film.url:
+def _field_items(soup, field_name):
+    """Texts of a Drupal field on a film detail page, e.g. "film-jaar"."""
+    return [
+        item.get_text(strip=True)
+        for item in soup.select(f".field--name-field-{field_name} .field__item")
+        if item.get_text(strip=True)
+    ]
+
+
+def _year_from_fields(soup):
+    for text in _field_items(soup, "film-jaar"):
+        match = _YEAR_RE.search(text)
+        if match:
+            return int(match.group(0))
+    return None
+
+
+def _directors_from_fields(soup):
+    names = []
+    for text in _field_items(soup, "film-filmregisseur"):
+        names.extend(n.strip() for n in re.split(r",|&|\ben\b", text) if n.strip())
+    return tuple(names)
+
+
+def _get_politely(session, url, retries=3):
+    """GET a URL, backing off when the site answers 429 Too Many Requests."""
+    for attempt in range(retries + 1):
+        response = session.get(url, timeout=30)
+        if response.status_code != 429 or attempt == retries:
+            return response
+        wait = response.headers.get("Retry-After", "")
+        wait = int(wait) if wait.isdigit() else 10 * (attempt + 1)
+        log.debug("Rate limited on %s; waiting %ds", url, wait)
+        time.sleep(wait)
+    return response
+
+
+def _enrich_details(session, film):
+    """Best-effort: read year and director(s) from a film's detail page."""
+    if not film.url:
         return film
     try:
-        response = session.get(film.url, timeout=30)
+        response = _get_politely(session, film.url)
         response.raise_for_status()
         soup = BeautifulSoup(response.text, "html.parser")
-        for candidate in _films_from_jsonld(soup):
-            if candidate.year:
-                return Film(title=film.title, year=candidate.year, url=film.url)
+        year = film.year or _year_from_fields(soup)
+        if not year:
+            year = next(
+                (c.year for c in _films_from_jsonld(soup) if c.year), None
+            )
+        return replace(film, year=year, directors=_directors_from_fields(soup))
     except requests.RequestException as exc:
         log.debug("Could not fetch detail page %s: %s", film.url, exc)
-    time.sleep(0.3)
+    finally:
+        time.sleep(1.5)  # stay well under the site's rate limit
     return film
 
 
@@ -144,7 +186,7 @@ def scrape_films(config):
     log.info("Found %d film(s) via %s", len(films), source)
 
     if config.fetch_details:
-        films = [_enrich_year(session, film) for film in films]
+        films = [_enrich_details(session, film) for film in films]
     return films
 
 
@@ -155,4 +197,5 @@ if __name__ == "__main__":
 
     for film in scrape_films(Config()):
         year = f" ({film.year})" if film.year else ""
-        print(f"- {film.title}{year}")
+        directors = f" - {', '.join(film.directors)}" if film.directors else ""
+        print(f"- {film.title}{year}{directors}")

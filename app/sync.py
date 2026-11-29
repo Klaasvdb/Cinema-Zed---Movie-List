@@ -3,6 +3,7 @@
 import logging
 
 from .cinema_zed import scrape_films
+from .matching import find_match
 
 log = logging.getLogger("sync")
 
@@ -25,7 +26,7 @@ def run_sync(config, trakt):
     queued_ids = set()
     unmatched = []
     for film in films:
-        match = trakt.search_movie(film.title, film.year)
+        match = find_match(trakt, film)
         if not match:
             unmatched.append(film.title)
             continue

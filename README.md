@@ -10,7 +10,7 @@ the list builds up as an archive of everything that played at Cinema Zed.
 ## How it works
 
 1. Scrapes the Cinema Zed programme page (`/nl/alle-films-leuven`).
-2. Matches each film against the Trakt search API.
+2. Matches each film strictly against Trakt (title + year or director).
 3. Adds any film that isn't already on the list to your Trakt list
    (created automatically the first time).
 4. Repeats once a day at a configurable time.
@@ -107,9 +107,14 @@ All settings are environment variables (see `.env.example`):
 
 ## Notes
 
-- The scraper reads structured `JSON-LD` data when the site exposes it and
-  falls back to parsing `/film/...` links otherwise. If Cinema Zed changes
+- The scraper parses the `/film/...` links on the programme page (or
+  structured `JSON-LD` data, should the site add it) and reads each film's
+  year and director from its detail page. Detail pages are fetched slowly,
+  with a back-off on HTTP 429, because the site rate-limits. If Cinema Zed changes
   their site layout, run the `app.cinema_zed` debug command above to check
   what is being picked up, and adjust the parser in `app/cinema_zed.py`.
-- Trakt's search is used to match titles; rare or very new films may not be
-  found and are logged as unmatched.
+- Matching is strict (see `app/matching.py`): a film is only added when its
+  title equals the Trakt title, an alias or the Dutch translation, **and**
+  the year agrees (±1) or the director matches. Event prefixes such as
+  "European Cinema Night: ..." are tried without the prefix. Anything
+  uncertain or ambiguous is skipped and logged as unmatched, never guessed.
