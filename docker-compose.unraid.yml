@@ -2,19 +2,23 @@
 #
 # 1. Docker tab -> Add New Stack -> name it "cinema-zed-trakt".
 # 2. Edit Stack -> paste this file.
-# 3. Fill in TRAKT_CLIENT_ID and TRAKT_CLIENT_SECRET below.
-# 4. Compose Up. Then open the container Logs and follow the
-#    "ACTION NEEDED" lines to link the app to your Trakt account.
+# 3. Fill in the Radarr and Plex settings below. Use the Unraid server's
+#    LAN IP, not "localhost".
+# 4. Compose Up, then check the container Logs.
 services:
   cinema-zed-trakt:
     image: ghcr.io/klaasvdb/cinema-zed-trakt:latest
     container_name: cinema-zed-trakt
     restart: unless-stopped
     environment:
-      - TRAKT_CLIENT_ID=PUT-YOUR-CLIENT-ID-HERE
-      - TRAKT_CLIENT_SECRET=PUT-YOUR-CLIENT-SECRET-HERE
-      - TRAKT_LIST_NAME=Cinema Zed
-      - TRAKT_LIST_PRIVACY=private
+      - RADARR_URL=http://PUT-UNRAID-IP-HERE:7878
+      - RADARR_API_KEY=PUT-YOUR-RADARR-API-KEY-HERE
+      - RADARR_QUALITY_PROFILE=
+      - RADARR_ROOT_FOLDER=
+      - RADARR_SEARCH=1
+      - PLEX_URL=http://PUT-UNRAID-IP-HERE:32400
+      - PLEX_TOKEN=PUT-YOUR-PLEX-TOKEN-HERE
+      - PLEX_PLAYLIST_NAME=Cinema Zed
       - RUN_AT=08:00
       - TZ=Europe/Brussels
     volumes:

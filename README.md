@@ -1,120 +1,116 @@
-# Cinema Zed → Trakt
+# Cinema Zed → Radarr + Plex
 
 A small Dockerised service that checks the [Cinema Zed](https://www.cinemazed.be)
-film programme every day and adds the films to a list on your
-[Trakt](https://trakt.tv) account.
+film programme every day, adds the films to **Radarr**, and puts them in a
+**Plex playlist per season** (e.g. *Cinema Zed – Herfst 2026*) as soon as
+they are in your Plex library.
 
-The list is **append-only**: new films are added, nothing is ever removed, so
-the list builds up as an archive of everything that played at Cinema Zed.
+Everything runs locally; no Trakt or other account is needed.
 
 ## How it works
 
-1. Scrapes the Cinema Zed programme page (`/nl/alle-films-leuven`).
-2. Matches each film strictly against Trakt (title + year or director).
-3. Adds any film that isn't already on the list to your Trakt list
-   (created automatically the first time).
-4. Repeats once a day at a configurable time.
+1. Scrapes the Cinema Zed programme page (`/nl/alle-films-leuven`) and each
+   film's detail page (year and director).
+2. Matches each film **strictly** to a TMDb movie, using the same public
+   metadata service Radarr itself uses (no API key needed). Uncertain or
+   ambiguous films are skipped, never guessed — see *Matching* below.
+3. Keeps an append-only archive in `/data/films.json`: every film that ever
+   played, the date it first appeared on the programme, and its match.
+4. **Radarr:** adds every matched film that isn't in Radarr yet (tagged
+   `cinema-zed`, monitored, and searched for straight away).
+5. **Plex:** adds every matched film that is in your Plex library to the
+   playlist of the season in which it first appeared at Cinema Zed. Films
+   that Radarr is still downloading are added on a later run.
+6. Repeats once a day at `RUN_AT`.
 
-## Setup
+Seasons are meteorological: Lente (Mar–May), Zomer (Jun–Aug), Herfst
+(Sep–Nov) and Winter (Dec–Feb, named e.g. *Winter 2026-2027*).
 
-### 1. Create a Trakt API application
+## Running on Unraid (Compose Manager plugin)
 
-Go to <https://trakt.tv/oauth/applications> and create a new application.
+A prebuilt image is published to GHCR by GitHub Actions, so Unraid only
+pulls the image.
 
-- **Redirect URI:** `urn:ietf:wg:oauth:2.0:oob`
-- Note the **Client ID** and **Client Secret**.
+1. **Make the GHCR package public** (one time): GitHub → your profile →
+   Packages → `cinema-zed-trakt` → Package settings → Change visibility →
+   Public. The image holds no secrets.
+2. **Collect the keys:**
+   - Radarr API key: Radarr → Settings → General → Security → API Key.
+   - Plex token: see Plex's support article *"Finding an authentication
+     token / X-Plex-Token"*.
+3. **Add the stack.** Docker tab → Add New Stack → name it
+   `cinema-zed-trakt` → Edit Stack → paste `docker-compose.unraid.yml`,
+   fill in the URLs and keys, then **Compose Up**.
+4. Check the container **Logs**: you'll see which films were matched, added
+   to Radarr and added to Plex playlists.
 
-### 2. Configure
+Use the Unraid server's LAN IP in `RADARR_URL` / `PLEX_URL` (e.g.
+`http://192.168.1.10:7878`), not `localhost`: inside the container,
+`localhost` is the container itself.
+
+> **First run:** every film currently on the programme is added to Radarr at
+> once and searched for. Set `RADARR_SEARCH=0` if you'd rather start the
+> searches yourself.
+
+## Running with Docker Compose elsewhere
 
 ```sh
-cp .env.example .env
-```
-
-Edit `.env` and fill in `TRAKT_CLIENT_ID` and `TRAKT_CLIENT_SECRET`.
-Adjust `TRAKT_LIST_NAME`, `RUN_AT` and `TZ` if you like.
-
-### 3. Authorize (one time)
-
-This links the app to your Trakt account. It prints a URL and a code —
-open the URL, enter the code, approve.
-
-```sh
-docker compose run --rm cinema-zed-trakt python -m app.authorize
-```
-
-The resulting tokens are stored in `./data/trakt_tokens.json` and refreshed
-automatically afterwards.
-
-### 4. Run
-
-```sh
+cp .env.example .env      # fill in Radarr and/or Plex settings
 docker compose up -d --build
-```
-
-The container runs a sync immediately on startup and then every day at
-`RUN_AT`. Follow the logs with:
-
-```sh
 docker compose logs -f
 ```
+
+## Configuration
+
+All settings are environment variables (see `.env.example`). Radarr and Plex
+are each optional, but at least one must be configured.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `RADARR_URL` | – | e.g. `http://192.168.1.10:7878` |
+| `RADARR_API_KEY` | – | Radarr API key. |
+| `RADARR_QUALITY_PROFILE` | first profile | Quality profile name (or id). |
+| `RADARR_ROOT_FOLDER` | first root folder | e.g. `/movies`. |
+| `RADARR_TAG` | `cinema-zed` | Tag put on added movies (empty = none). |
+| `RADARR_SEARCH` | `1` | Search for a movie immediately when it's added. |
+| `PLEX_URL` | – | e.g. `http://192.168.1.10:32400` |
+| `PLEX_TOKEN` | – | Plex authentication token (X-Plex-Token). |
+| `PLEX_PLAYLIST_NAME` | `Cinema Zed` | Playlists are named `<this> – <season>`. |
+| `CINEMA_ZED_URL` | `https://www.cinemazed.be/nl/alle-films-leuven` | Programme page. |
+| `RUN_AT` | `08:00` | Daily run time (24h, in `TZ`). |
+| `TZ` | `Europe/Brussels` | Container timezone. |
+| `RUN_ONCE` | `0` | `1` = run once and exit (e.g. for host `cron`). |
+| `FETCH_FILM_DETAILS` | `1` | Read year and director from detail pages (needed for good matching). |
+
+## Matching
+
+A film is only matched when the title equals the movie's title, original
+title, an alternative title or a translation (ignoring case, accents and
+punctuation), **and** the year agrees (±1) or the director matches. When
+several movies share title and year, the director decides. Event prefixes
+such as *"European Cinema Night: …"* are also tried without the prefix.
+
+Films without a certain match are logged (`No certain match for …`) and
+retried daily while they are on the programme. Typical cases are children's
+short-film programmes and sneak previews.
+
+**Fixing a film by hand:** open `films.json` in the data folder, find the
+film and replace `"match": null` with the TMDb id from its themoviedb.org
+URL, e.g. `"match": {"tmdb_id": 807}` for Se7en. It is picked up on the next
+run.
 
 ## Useful commands
 
 | Command | What it does |
 | --- | --- |
 | `docker compose run --rm cinema-zed-trakt python -m app.cinema_zed` | Print the scraped programme (debug). |
-| `RUN_ONCE=1` in `.env` | Run a single sync and exit (e.g. for use with host `cron`). |
-| Delete `data/trakt_tokens.json` | Forces re-authorization. |
-
-## Running on Unraid (Compose Manager plugin)
-
-A prebuilt image is published to GHCR by GitHub Actions, so Unraid only
-pulls the image — no source code and no terminal commands needed.
-
-1. **Make the GHCR package public** (one time): GitHub → your profile →
-   Packages → `cinema-zed-trakt` → Package settings → Change visibility →
-   Public. The image holds no secrets. (Skip this if you prefer to run
-   `docker login ghcr.io` on Unraid instead.)
-2. **Add the stack.** Docker tab → Add New Stack → name it
-   `cinema-zed-trakt` → Edit Stack → paste the contents of
-   `docker-compose.unraid.yml`.
-3. **Fill in your Trakt credentials** in the pasted file
-   (`TRAKT_CLIENT_ID` and `TRAKT_CLIENT_SECRET`), then **Compose Up**.
-4. **Link your Trakt account.** Open the container **Logs** in the plugin.
-   On the first run it prints an `ACTION NEEDED` block with a URL and a
-   code — open the URL, enter the code, approve. The container then
-   continues on its own and syncs every day at `RUN_AT`.
-
-The token is stored in `/mnt/user/appdata/cinema-zed-trakt/data`, so the
-authorization survives restarts. To update later: re-run the stack (it
-pulls the newest `:latest` image).
-
-## Configuration
-
-All settings are environment variables (see `.env.example`):
-
-| Variable | Default | Description |
-| --- | --- | --- |
-| `TRAKT_CLIENT_ID` | – | Trakt application client ID (required). |
-| `TRAKT_CLIENT_SECRET` | – | Trakt application client secret (required). |
-| `TRAKT_LIST_NAME` | `Cinema Zed` | Name of the Trakt list to maintain. |
-| `TRAKT_LIST_PRIVACY` | `private` | `private`, `friends` or `public`. |
-| `CINEMA_ZED_URL` | `https://www.cinemazed.be/nl/alle-films-leuven` | Programme page to scrape. |
-| `RUN_AT` | `08:00` | Daily run time (24h, in `TZ`). |
-| `TZ` | `Europe/Brussels` | Container timezone. |
-| `RUN_ONCE` | `0` | `1` = run once and exit. |
-| `FETCH_FILM_DETAILS` | `1` | Fetch detail pages to read each film's year. |
 
 ## Notes
 
-- The scraper parses the `/film/...` links on the programme page (or
-  structured `JSON-LD` data, should the site add it) and reads each film's
-  year and director from its detail page. Detail pages are fetched slowly,
-  with a back-off on HTTP 429, because the site rate-limits. If Cinema Zed changes
-  their site layout, run the `app.cinema_zed` debug command above to check
-  what is being picked up, and adjust the parser in `app/cinema_zed.py`.
-- Matching is strict (see `app/matching.py`): a film is only added when its
-  title equals the Trakt title, an alias or the Dutch translation, **and**
-  the year agrees (±1) or the director matches. Event prefixes such as
-  "European Cinema Night: ..." are tried without the prefix. Anything
-  uncertain or ambiguous is skipped and logged as unmatched, never guessed.
+- Detail pages are fetched slowly, with a back-off on HTTP 429, because
+  cinemazed.be rate-limits. A run takes a few minutes; later runs only look
+  up films that aren't matched yet.
+- The playlists are append-only. A film you remove from a playlist by hand
+  is added again on the next run.
+- If Cinema Zed changes their site layout, run the `app.cinema_zed` debug
+  command to check what is picked up, and adjust `app/cinema_zed.py`.

@@ -1,15 +1,17 @@
-"""Strict matching of a Cinema Zed film to a single Trakt movie.
+"""Strict matching of a Cinema Zed film to a single movie (TMDb).
 
 A film is only matched when we are confident it is the same movie:
 
-* the title must be identical (ignoring case, accents and punctuation) to the
-  Trakt title, one of its aliases or its Dutch translation, and
+* the title must be identical (ignoring case, accents and punctuation) to
+  the movie's title, original title, an alternative title or a translation,
+  and
 * the year must agree (within one year: Cinema Zed sometimes lists the
   Belgian release year), or, when the year differs or is unknown, a
-  director listed by Cinema Zed must also be a director on Trakt.
+  director listed by Cinema Zed must also be a director of the movie.
 
-Exactly one Trakt movie must pass these checks; anything ambiguous or
-uncertain is left unmatched rather than guessed.
+Exactly one movie must pass these checks (when several share title and year,
+the director decides); anything ambiguous or uncertain is left unmatched
+rather than guessed.
 """
 
 import logging
@@ -50,36 +52,32 @@ def _directors_ok(film_directors, movie_directors):
     return bool(wanted & {normalize(d) for d in movie_directors})
 
 
-def find_match(trakt, film):
-    """Return the one Trakt movie that `film` certainly is, else None."""
-    for query in title_variants(film.title):
-        wanted = normalize(query)
-        matches = {}
-        for movie in trakt.search_movies(query):
-            trakt_id = movie["ids"]["trakt"]
-            if trakt_id in matches:
-                continue
-            year_ok = _year_ok(film.year, movie.get("year"))
-            if normalize(movie.get("title")) != wanted:
-                # Look up aliases/translations only for plausible candidates,
-                # to keep the number of API calls down.
-                if not (year_ok or film.directors):
-                    continue
-                if wanted not in {normalize(t) for t in trakt.movie_titles(trakt_id)}:
-                    continue
-            if year_ok or (
-                film.directors
-                and _directors_ok(film.directors, trakt.movie_directors(trakt_id))
-            ):
-                matches[trakt_id] = movie
+def is_match(film, movie, query):
+    wanted = normalize(query)
+    if wanted not in {normalize(t) for t in movie.titles}:
+        return False
+    return _year_ok(film.year, movie.year) or _directors_ok(
+        film.directors, movie.directors
+    )
 
+
+def find_match(metadata, film):
+    """Return the one movie that `film` certainly is, else None."""
+    for query in title_variants(film.title):
+        matches = {m.tmdb_id: m for m in metadata.search(query) if is_match(film, m, query)}
+        if len(matches) > 1:
+            # Several movies share title and year: let the director decide.
+            matches = {
+                k: m for k, m in matches.items()
+                if _directors_ok(film.directors, m.directors)
+            } or matches
         if len(matches) == 1:
             return next(iter(matches.values()))
         if len(matches) > 1:
             log.warning(
                 "Ambiguous match for %r: %s; skipping",
                 film.title,
-                ", ".join(f"{m['title']} ({m.get('year')})" for m in matches.values()),
+                ", ".join(f"{m.title} ({m.year})" for m in matches.values()),
             )
             return None
     return None

@@ -7,41 +7,65 @@ def _bool(value, default=False):
     return value.strip().lower() in ("1", "true", "yes", "on")
 
 
+def _env(name, default=""):
+    return os.environ.get(name, default).strip()
+
+
 class Config:
     """Runtime configuration, sourced from environment variables."""
 
     def __init__(self):
-        self.trakt_client_id = os.environ.get("TRAKT_CLIENT_ID", "").strip()
-        self.trakt_client_secret = os.environ.get("TRAKT_CLIENT_SECRET", "").strip()
-        self.list_name = os.environ.get("TRAKT_LIST_NAME", "Cinema Zed").strip()
-        self.list_privacy = os.environ.get("TRAKT_LIST_PRIVACY", "private").strip()
-        self.program_url = os.environ.get(
+        # Cinema Zed
+        self.program_url = _env(
             "CINEMA_ZED_URL", "https://www.cinemazed.be/nl/alle-films-leuven"
-        ).strip()
-        self.run_at = os.environ.get("RUN_AT", "08:00").strip()
-        self.data_dir = os.environ.get("DATA_DIR", "/data").strip()
-        self.user_agent = os.environ.get(
+        )
+        self.user_agent = _env(
             "HTTP_USER_AGENT",
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
             "(KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36",
-        ).strip()
-        self.run_once = _bool(os.environ.get("RUN_ONCE"))
+        )
         self.fetch_details = _bool(os.environ.get("FETCH_FILM_DETAILS"), default=True)
 
+        # Film metadata (TMDb data via Radarr's public metadata service)
+        self.metadata_url = _env("METADATA_URL", "https://api.radarr.video/v1")
+
+        # Radarr
+        self.radarr_url = _env("RADARR_URL").rstrip("/")
+        self.radarr_api_key = _env("RADARR_API_KEY")
+        self.radarr_quality_profile = _env("RADARR_QUALITY_PROFILE")
+        self.radarr_root_folder = _env("RADARR_ROOT_FOLDER")
+        self.radarr_tag = _env("RADARR_TAG", "cinema-zed").lower()
+        self.radarr_search = _bool(os.environ.get("RADARR_SEARCH"), default=True)
+
+        # Plex
+        self.plex_url = _env("PLEX_URL").rstrip("/")
+        self.plex_token = _env("PLEX_TOKEN")
+        self.plex_playlist_name = _env("PLEX_PLAYLIST_NAME", "Cinema Zed")
+
+        # Scheduling / storage
+        self.run_at = _env("RUN_AT", "08:00")
+        self.run_once = _bool(os.environ.get("RUN_ONCE"))
+        self.data_dir = _env("DATA_DIR", "/data")
+
     @property
-    def token_path(self):
-        return os.path.join(self.data_dir, "trakt_tokens.json")
+    def state_path(self):
+        return os.path.join(self.data_dir, "films.json")
+
+    @property
+    def radarr_enabled(self):
+        return bool(self.radarr_url and self.radarr_api_key)
+
+    @property
+    def plex_enabled(self):
+        return bool(self.plex_url and self.plex_token)
 
     def validate(self):
-        missing = [
-            name
-            for name, value in (
-                ("TRAKT_CLIENT_ID", self.trakt_client_id),
-                ("TRAKT_CLIENT_SECRET", self.trakt_client_secret),
-            )
-            if not value
-        ]
-        if missing:
-            raise SystemExit(
-                "Missing required environment variables: " + ", ".join(missing)
-            )
+        problems = []
+        if bool(self.radarr_url) != bool(self.radarr_api_key):
+            problems.append("set both RADARR_URL and RADARR_API_KEY (or neither)")
+        if bool(self.plex_url) != bool(self.plex_token):
+            problems.append("set both PLEX_URL and PLEX_TOKEN (or neither)")
+        if not (self.radarr_enabled or self.plex_enabled):
+            problems.append("configure Radarr and/or Plex")
+        if problems:
+            raise SystemExit("Configuration error: " + "; ".join(problems))
