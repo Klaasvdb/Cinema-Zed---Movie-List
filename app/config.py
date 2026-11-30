@@ -1,5 +1,7 @@
 import os
 
+from .selection import DEFAULT_IGNORED_SERIES
+
 
 def _bool(value, default=False):
     if value is None or value == "":
@@ -40,7 +42,16 @@ class Config:
         # Plex
         self.plex_url = _env("PLEX_URL").rstrip("/")
         self.plex_token = _env("PLEX_TOKEN")
-        self.plex_playlist_name = _env("PLEX_PLAYLIST_NAME", "Cinema Zed")
+        self.plex_playlist_prefix = _env("PLEX_PLAYLIST_PREFIX", "ZED")
+
+        # Programme series that are regular programme or events, not themes
+        # (comma-separated name prefixes; replaces the built-in list).
+        ignored = _env("ZED_IGNORED_SERIES")
+        self.ignored_series = (
+            tuple(s.strip() for s in ignored.split(",") if s.strip())
+            if ignored
+            else DEFAULT_IGNORED_SERIES
+        )
 
         # Scheduling / storage
         self.run_at = _env("RUN_AT", "08:00")

@@ -1,30 +1,51 @@
 # Cinema Zed → Radarr + Plex
 
-A small Dockerised service that checks the [Cinema Zed](https://www.cinemazed.be)
-film programme every day, adds the films to **Radarr**, and puts them in a
-**Plex playlist per season** (e.g. *Cinema Zed – Herfst 2026*) as soon as
-they are in your Plex library.
+A small Dockerised service that follows the [Cinema Zed](https://www.cinemazed.be)
+programme in Leuven, picks the films worth keeping **the way Cinema Zed's
+own programmers do**, adds them to **Radarr**, and puts them in **Plex
+playlists named after Cinema Zed's series**.
 
 Everything runs locally; no Trakt or other account is needed.
 
+## Which films are picked
+
+Cinema Zed files every film under a series ("reeks"). The service follows
+those series instead of judging films itself:
+
+| Series | What it is | Picked? | Plex playlist |
+| --- | --- | --- | --- |
+| **Play It Again Sam / PIAS XL** | Each month ZED re-screens its *hoogvliegers*; PIAS XL is the last chance for *de mooiste filmparels van het afgelopen half jaar*. | ✅ | `ZED · Hoogvliegers <year>` |
+| **Themed series** (e.g. *Neon Noir Nights*, Rohmer's *Contes des quatre saisons*, *Christmas Chaos*) | Curated classics and retrospectives. | ✅ | `ZED · <series name>` |
+| *Nieuwe releases*, *Documentaires* (monthly) | The regular programme. | ❌ — until ZED brings the film back in PIAS | |
+| *Filmanjaro*, children's films | Kids' programme. | ❌ never | |
+| Events (avant-premières, Sneak Preview, Midnight Madness, De Warmste Week, …) | One-off screenings. | ❌ | |
+
+Children's films are never picked, also not inside a themed series (e.g. a
+Paddington marathon): Cinema Zed's *Kinderfilm* category, the Filmanjaro
+series and anything TMDb classifies as a *Family* film are skipped.
+
+A new release is therefore not downloaded straight away: if it turns out to
+be one of the good ones, ZED brings it back in PIAS a few months later — by
+which time it is usually also available digitally, so Radarr can find it.
+
+Any series name that isn't PIAS and isn't on the ignore list counts as a
+themed series. New series names are logged (`listed under series ... (theme)`);
+if one turns out to be an event, add it to `ZED_IGNORED_SERIES`.
+
 ## How it works
 
-1. Scrapes the Cinema Zed programme page (`/nl/alle-films-leuven`) and each
-   film's detail page (year and director).
+1. Scrapes the programme page (`/nl/alle-films-leuven`) and each film's
+   detail page: year, director, category and series.
 2. Matches each film **strictly** to a TMDb movie, using the same public
    metadata service Radarr itself uses (no API key needed). Uncertain or
    ambiguous films are skipped, never guessed — see *Matching* below.
 3. Keeps an append-only archive in `/data/films.json`: every film that ever
-   played, the date it first appeared on the programme, and its match.
-4. **Radarr:** adds every matched film that isn't in Radarr yet (tagged
+   played, every series it was listed under (and since when), and its match.
+4. **Radarr:** adds every picked film that isn't in Radarr yet (tagged
    `cinema-zed`, monitored, and searched for straight away).
-5. **Plex:** adds every matched film that is in your Plex library to the
-   playlist of the season in which it first appeared at Cinema Zed. Films
-   that Radarr is still downloading are added on a later run.
+5. **Plex:** adds every picked film that is in your Plex library to its
+   playlist(s). Films Radarr is still downloading follow on a later run.
 6. Repeats once a day at `RUN_AT`.
-
-Seasons are meteorological: Lente (Mar–May), Zomer (Jun–Aug), Herfst
-(Sep–Nov) and Winter (Dec–Feb, named e.g. *Winter 2026-2027*).
 
 ## Running on Unraid (Compose Manager plugin)
 
@@ -48,9 +69,9 @@ Use the Unraid server's LAN IP in `RADARR_URL` / `PLEX_URL` (e.g.
 `http://192.168.1.10:7878`), not `localhost`: inside the container,
 `localhost` is the container itself.
 
-> **First run:** every film currently on the programme is added to Radarr at
-> once and searched for. Set `RADARR_SEARCH=0` if you'd rather start the
-> searches yourself.
+> **First run:** the picked films currently on the programme (about 15) are
+> added to Radarr at once and searched for. Set `RADARR_SEARCH=0` if you'd
+> rather start the searches yourself.
 
 ## Running with Docker Compose elsewhere
 
@@ -75,12 +96,13 @@ are each optional, but at least one must be configured.
 | `RADARR_SEARCH` | `1` | Search for a movie immediately when it's added. |
 | `PLEX_URL` | – | e.g. `http://192.168.1.10:32400` |
 | `PLEX_TOKEN` | – | Plex authentication token (X-Plex-Token). |
-| `PLEX_PLAYLIST_NAME` | `Cinema Zed` | Playlists are named `<this> – <season>`. |
+| `PLEX_PLAYLIST_PREFIX` | `ZED` | Playlists are named `<this> · <series>`. |
+| `ZED_IGNORED_SERIES` | built-in list | Comma-separated series name prefixes that are regular programme or events, not themes. Replaces the built-in list (see `app/selection.py`). |
 | `CINEMA_ZED_URL` | `https://www.cinemazed.be/nl/alle-films-leuven` | Programme page. |
 | `RUN_AT` | `08:00` | Daily run time (24h, in `TZ`). |
 | `TZ` | `Europe/Brussels` | Container timezone. |
 | `RUN_ONCE` | `0` | `1` = run once and exit (e.g. for host `cron`). |
-| `FETCH_FILM_DETAILS` | `1` | Read year and director from detail pages (needed for good matching). |
+| `FETCH_FILM_DETAILS` | `1` | Read year, director, category and series from detail pages. **Required** for selection. |
 
 ## Matching
 
@@ -98,6 +120,10 @@ short-film programmes and sneak previews.
 film and replace `"match": null` with the TMDb id from its themoviedb.org
 URL, e.g. `"match": {"tmdb_id": 807}` for Se7en. It is picked up on the next
 run.
+
+**Picking a film yourself:** add `"force": true` to a film in `films.json`
+(it needs a match). It then goes to Radarr and to the playlist
+`ZED · Zelf gekozen`.
 
 ## Useful commands
 

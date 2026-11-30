@@ -22,6 +22,7 @@ class Movie:
     imdb_id: Optional[str] = None
     titles: Tuple[str, ...] = field(default=(), compare=False)
     directors: Tuple[str, ...] = field(default=(), compare=False)
+    genres: Tuple[str, ...] = field(default=(), compare=False)
 
 
 def _movie_from_json(data):
@@ -37,6 +38,7 @@ def _movie_from_json(data):
         imdb_id=data.get("ImdbId") or None,
         titles=tuple(t for t in titles if t),
         directors=tuple(d for d in directors if d),
+        genres=tuple(data.get("Genres") or ()),
     )
 
 
@@ -46,15 +48,22 @@ class MetadataClient:
         self.session = requests.Session()
         self.session.headers["User-Agent"] = user_agent
 
-    def search(self, query):
-        """Movies whose title, original title or translation matches `query`."""
+    def _get(self, path, **params):
         for attempt in range(3):
             response = self.session.get(
-                f"{self.base_url}/search", params={"q": query}, timeout=30
+                f"{self.base_url}{path}", params=params, timeout=30
             )
             if response.status_code in (429, 502, 503, 504) and attempt < 2:
                 time.sleep(5 * (attempt + 1))
                 continue
             response.raise_for_status()
-            return [_movie_from_json(m) for m in response.json() if m.get("TmdbId")]
-        return []
+            return response.json()
+
+    def search(self, query):
+        """Movies whose title, original title or translation matches `query`."""
+        return [
+            _movie_from_json(m) for m in self._get("/search", q=query) if m.get("TmdbId")
+        ]
+
+    def movie(self, tmdb_id):
+        return _movie_from_json(self._get(f"/movie/{tmdb_id}"))

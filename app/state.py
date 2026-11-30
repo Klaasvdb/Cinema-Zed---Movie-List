@@ -1,27 +1,14 @@
 """Local, append-only archive of every film seen on the Cinema Zed programme.
 
 Stored as JSON in the data volume. For each film it records when it first
-appeared on the programme (which decides its seasonal Plex playlist) and the
-TMDb movie it was matched to, so films are only looked up once.
+appeared, every programme series it was ever listed under (with the date it
+was first seen there), and the TMDb movie it was matched to, so films are
+only looked up once.
 """
 
 import json
 import os
 from datetime import date
-
-SEASONS = {12: "Winter", 1: "Winter", 2: "Winter",
-           3: "Lente", 4: "Lente", 5: "Lente",
-           6: "Zomer", 7: "Zomer", 8: "Zomer",
-           9: "Herfst", 10: "Herfst", 11: "Herfst"}
-
-
-def season_label(day):
-    """Meteorological season in Dutch, e.g. "Herfst 2026" or "Winter 2026-2027"."""
-    season = SEASONS[day.month]
-    if season != "Winter":
-        return f"{season} {day.year}"
-    start = day.year if day.month == 12 else day.year - 1
-    return f"Winter {start}-{start + 1}"
 
 
 class State:
@@ -37,14 +24,20 @@ class State:
         return film.url or film.title.casefold()
 
     def record(self, film, today=None):
-        """Remember a scraped film; returns its archive entry."""
+        """Remember a scraped film; returns (entry, newly seen series labels)."""
+        today = (today or date.today()).isoformat()
         entry = self.films.setdefault(
             self.key(film),
-            {"title": film.title, "url": film.url,
-             "first_seen": (today or date.today()).isoformat(), "match": None},
+            {"title": film.title, "url": film.url, "first_seen": today, "match": None},
         )
-        entry["last_seen"] = (today or date.today()).isoformat()
-        return entry
+        entry["last_seen"] = today
+        if film.category:
+            entry["category"] = film.category
+        series = entry.setdefault("series", {})
+        new_labels = [label for label in film.series if label not in series]
+        for label in new_labels:
+            series[label] = today
+        return entry, new_labels
 
     def matched(self):
         """Archive entries that are matched to a movie."""

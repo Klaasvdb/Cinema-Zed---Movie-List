@@ -18,7 +18,7 @@ services:
       - RADARR_SEARCH=1
       - PLEX_URL=http://PUT-UNRAID-IP-HERE:32400
       - PLEX_TOKEN=PUT-YOUR-PLEX-TOKEN-HERE
-      - PLEX_PLAYLIST_NAME=Cinema Zed
+      - PLEX_PLAYLIST_PREFIX=ZED
       - RUN_AT=08:00
       - TZ=Europe/Brussels
     volumes:

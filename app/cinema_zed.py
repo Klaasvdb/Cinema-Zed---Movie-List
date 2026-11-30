@@ -22,6 +22,8 @@ class Film:
     year: Optional[int] = None
     url: Optional[str] = None
     directors: Tuple[str, ...] = ()
+    series: Tuple[str, ...] = ()  # Cinema Zed programme series ("reeksen")
+    category: Optional[str] = None  # "Fictiefilm", "Kinderfilm", "Documentaire", ...
 
 
 def _session(user_agent):
@@ -136,6 +138,15 @@ def _directors_from_fields(soup):
     return tuple(names)
 
 
+def _series_from_page(soup):
+    """Programme series shown next to the title, e.g. "Neon Noir Nights"."""
+    labels = [
+        row.get_text(" ", strip=True)
+        for row in soup.select(".film__programblock .views-row")
+    ]
+    return tuple(dict.fromkeys(label for label in labels if label))
+
+
 def _get_politely(session, url, retries=3):
     """GET a URL, backing off when the site answers 429 Too Many Requests."""
     for attempt in range(retries + 1):
@@ -150,7 +161,8 @@ def _get_politely(session, url, retries=3):
 
 
 def _enrich_details(session, film):
-    """Best-effort: read year and director(s) from a film's detail page."""
+    """Best-effort: read year, directors, series and category from a film's
+    detail page."""
     if not film.url:
         return film
     try:
@@ -162,7 +174,14 @@ def _enrich_details(session, film):
             year = next(
                 (c.year for c in _films_from_jsonld(soup) if c.year), None
             )
-        return replace(film, year=year, directors=_directors_from_fields(soup))
+        category = next(iter(_field_items(soup, "categorie-film")), None)
+        return replace(
+            film,
+            year=year,
+            directors=_directors_from_fields(soup),
+            series=_series_from_page(soup),
+            category=category,
+        )
     except requests.RequestException as exc:
         log.debug("Could not fetch detail page %s: %s", film.url, exc)
     finally:
@@ -198,4 +217,5 @@ if __name__ == "__main__":
     for film in scrape_films(Config()):
         year = f" ({film.year})" if film.year else ""
         directors = f" - {', '.join(film.directors)}" if film.directors else ""
-        print(f"- {film.title}{year}{directors}")
+        series = f" [{' | '.join(film.series)}]" if film.series else ""
+        print(f"- {film.title}{year}{directors} <{film.category}>{series}")
